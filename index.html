@@ -3,88 +3,331 @@
 <head>
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width,initial-scale=1" />
-  <title>OSW-810 BLE Tester</title>
+  <title>OSW-810 BLE Tester v3</title>
   <style>
-    body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; }
-    button, select, input { font-size: 16px; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #fff; }
+    body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 14px; }
+    h2 { margin: 0 0 10px; font-size: 18px; }
+    .panel { background: #1a1a1a; border: 1px solid #333; border-radius: 10px; padding: 10px; margin-bottom: 10px; }
+    .row { display: flex; gap: 7px; flex-wrap: wrap; align-items: center; margin-bottom: 8px; }
+    .row:last-child { margin-bottom: 0; }
+    label { font-size: 13px; color: #ccc; display: flex; align-items: center; gap: 5px; }
+    button, select, input { font-size: 13px; padding: 8px 10px; border-radius: 8px; border: 1px solid #444; background: #222; color: #fff; }
     button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
     button.sec { background: #333; }
-    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
-    input { flex: 1; min-width: 160px; font-family: monospace; }
-    pre { background: #000; border: 1px solid #333; border-radius: 8px; padding: 12px; height: 55vh; overflow: auto; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+    button.probe { background: #0f766e; }
+    button:disabled { opacity: 0.45; cursor: not-allowed; }
+    input[type="text"] { flex: 1; min-width: 140px; font-family: monospace; }
+    input[type="number"] { width: 66px; font-family: monospace; }
+    input[type="checkbox"] { width: 18px; height: 18px; accent-color: #22c55e; }
+    .tag { font-size: 12px; color: #93c5fd; margin-left: auto; }
+    pre { background: #000; border: 1px solid #333; border-radius: 8px; padding: 10px; height: 42vh; overflow: auto; font-size: 12px; white-space: pre-wrap; word-break: break-all; margin: 0; }
   </style>
 </head>
 <body>
-  <h2 style="margin-top:0">Oraimo ES 2 (16186f00) Tester</h2>
+  <h2>Oraimo ES 2 (16186f00) Tester v3</h2>
+
   <div class="row">
     <button id="connect">Connect Watch</button>
+    <button id="battery" class="sec" disabled>Battery</button>
     <button id="copy" class="sec">Copy Log</button>
     <button id="clear" class="sec">Clear</button>
   </div>
+
+  <div class="panel">
+    <div class="row">
+      <label><input type="checkbox" id="autoEnabled" checked /> <strong>Auto-Reply ON</strong></label>
+      <span class="tag" id="autoStatus">Sent: 0 / 10</span>
+      <button id="resetCount" class="sec">Reset</button>
+    </div>
+    <div class="row">
+      <label>On RX
+        <select id="srcSel">
+          <option value="16186f01">16186f01</option>
+          <option value="any">Any (f01–f05)</option>
+        </select>
+      </label>
+      <input type="text" id="trigHex" value="00 00 00 00 01 00" aria-label="Trigger hex" />
+    </div>
+    <div class="row">
+      <label>Send to
+        <select id="replySel">
+          <option value="16186f02">16186f02</option>
+          <option value="16186f01">16186f01</option>
+        </select>
+      </label>
+      <select id="replyPreset" aria-label="Reply preset">
+        <option value="00 00 01 01 00 00">Ready (01 01)</option>
+        <option value="00 00 01 00 00 00">ACK (01 00)</option>
+        <option value="00 00 00 00 01 00">Echo (00 01 00)</option>
+        <option value="00 00 00 00 01 01">Toggle (00 01 01)</option>
+      </select>
+    </div>
+    <div class="row">
+      <input type="text" id="replyHex" value="00 00 01 01 00 00" aria-label="Reply hex" />
+    </div>
+    <div class="row">
+      <label>Delay ms <input type="number" id="delayMs" value="0" min="0" max="5000" /></label>
+      <label>Cooldown ms <input type="number" id="cooldownMs" value="150" min="0" max="10000" /></label>
+      <label>Max <input type="number" id="maxReplies" value="10" min="0" max="200" /></label>
+    </div>
+  </div>
+
+  <div class="row">
+    <button id="pReadyF2" class="probe" disabled>f02: 01 01</button>
+    <button id="pAckF1" class="probe" disabled>f01: 01 00</button>
+    <button id="pReadyF1" class="probe" disabled>f01: 01 01</button>
+    <button id="pAll" class="probe" disabled>Probe f01–f05</button>
+  </div>
+
   <div class="row">
     <select id="charSel"></select>
-    <input id="hexIn" placeholder="Hex e.g. 00 00 01 01 00 00" />
-    <button id="send" class="sec">Send</button>
+    <input type="text" id="hexIn" value="00 00 01 01 00 00" placeholder="Manual hex" />
+    <button id="send" class="sec" disabled>Send</button>
   </div>
-  <pre id="log">Ready. Force-stop oraimo Health and disconnect nRF Connect first.\n</pre>
+
+  <pre id="log">Tester v3 ready. Force-stop oraimo Health and disconnect nRF Connect first.\n</pre>
 
   <script>
     const SERVICE_UUID = '16186f00-0000-1000-8000-00807f9b34fb';
+    const PROP_KEYS = [
+      'broadcast', 'read', 'writeWithoutResponse', 'write',
+      'notify', 'indicate', 'authenticatedSignedWrites',
+      'reliableWrite', 'writableAuxiliaries'
+    ];
+    const READY_FRAME = [0x00, 0x00, 0x01, 0x01, 0x00, 0x00];
+    const ACK_FRAME   = [0x00, 0x00, 0x01, 0x00, 0x00, 0x00];
+
     const logEl = document.getElementById('log');
     const selEl = document.getElementById('charSel');
-    const writable = new Map();
+    const srcSelEl = document.getElementById('srcSel');
+    const replySelEl = document.getElementById('replySel');
+    const replyPresetEl = document.getElementById('replyPreset');
+    const autoEnabledEl = document.getElementById('autoEnabled');
+    const autoStatusEl = document.getElementById('autoStatus');
+    const trigHexEl = document.getElementById('trigHex');
+    const replyHexEl = document.getElementById('replyHex');
+    const delayEl = document.getElementById('delayMs');
+    const cooldownEl = document.getElementById('cooldownMs');
+    const maxEl = document.getElementById('maxReplies');
+    const actionBtns = ['battery', 'pReadyF2', 'pAckF1', 'pReadyF1', 'pAll', 'send']
+      .map(id => document.getElementById(id));
 
+    const writable = new Map();
+    let gattServer = null;
+    let activeConnId = 0;
+    let gattQueue = Promise.resolve();
+    let autoCount = 0;
+    let lastAutoMs = 0;
+
+    const sleep = (ms) => new Promise(r => setTimeout(r, ms));
+    const ts = () => {
+      const d = new Date();
+      const p = (n, l = 2) => String(n).padStart(l, '0');
+      return `${p(d.getHours())}:${p(d.getMinutes())}:${p(d.getSeconds())}.${p(d.getMilliseconds(), 3)}`;
+    };
     const log = (msg) => {
-      const t = new Date().toTimeString().slice(0, 8);
-      logEl.textContent += `[${t}] ${msg}\n`;
+      logEl.textContent += `[${ts()}] ${msg}\n`;
       logEl.scrollTop = logEl.scrollHeight;
+    };
+    const parseHex = (str) => {
+      const clean = (str || '').replace(/[^0-9a-fA-F]/g, '');
+      if (!clean || clean.length % 2 !== 0) return null;
+      return new Uint8Array(clean.match(/.{2}/g).map(h => parseInt(h, 16)));
+    };
+    const normalizeHex = (str) => {
+      const b = parseHex(str);
+      return b ? [...b].map(x => x.toString(16).padStart(2, '0').toUpperCase()).join('') : '';
     };
     const toHex = (dv) =>
       [...new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)]
         .map(b => b.toString(16).padStart(2, '0').toUpperCase())
         .join(' ');
+    const toAscii = (dv) =>
+      [...new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)]
+        .map(b => (b >= 32 && b <= 126) ? String.fromCharCode(b) : '.')
+        .join('');
+    const setEnabled = (on) => actionBtns.forEach(b => b.disabled = !on);
 
-    document.getElementById('clear').onclick = () => logEl.textContent = '';
+    const getMaxReplies = () => {
+      const raw = maxEl.value.trim();
+      if (raw === '') return 10;
+      const n = parseInt(raw, 10);
+      return Number.isNaN(n) ? 10 : Math.max(0, n);
+    };
+    const updateAutoStatus = () => {
+      const max = getMaxReplies();
+      autoStatusEl.textContent = max === 0 ? `Sent: ${autoCount} / ∞` : `Sent: ${autoCount} / ${max}`;
+    };
+
+    replyPresetEl.onchange = () => { replyHexEl.value = replyPresetEl.value; };
+    maxEl.oninput = updateAutoStatus;
+    document.getElementById('resetCount').onclick = () => {
+      autoCount = 0;
+      lastAutoMs = 0;
+      updateAutoStatus();
+      log('Auto-reply counter reset.');
+    };
+    document.getElementById('clear').onclick = () => { logEl.textContent = ''; };
     document.getElementById('copy').onclick = async () => {
-      await navigator.clipboard.writeText(logEl.textContent);
+      try {
+        await navigator.clipboard.writeText(logEl.textContent);
+      } catch {
+        const ta = document.createElement('textarea');
+        ta.value = logEl.textContent;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        ta.remove();
+      }
       log('Copied log to clipboard.');
     };
 
-    document.getElementById('connect').onclick = async () => {
-      if (!navigator.bluetooth) {
-        log('ERROR: Web Bluetooth unavailable. Open over HTTPS in Chrome/Edge/Samsung Internet.');
+    function findByShort(prefix) {
+      for (const [uuid, ch] of writable.entries()) {
+        if (uuid.startsWith(prefix)) return ch;
+      }
+      return null;
+    }
+
+    function enqueueGatt(task, label = '') {
+      gattQueue = gattQueue
+        .then(async () => {
+          if (!gattServer || !gattServer.connected) {
+            throw new Error('Watch disconnected');
+          }
+          await task();
+        })
+        .catch((err) => {
+          log(`${label ? label + ' ' : ''}ERROR: ${err.message}`);
+        });
+      return gattQueue;
+    }
+
+    async function writeBytes(ch, byteArray, tag = 'TX') {
+      const bytes = byteArray instanceof Uint8Array ? byteArray : new Uint8Array(byteArray);
+      const shortId = ch.uuid.slice(0, 8);
+      if (ch.properties.writeWithoutResponse) {
+        await ch.writeValueWithoutResponse(bytes);
+      } else if (ch.properties.write) {
+        await ch.writeValueWithResponse(bytes);
+      } else {
+        throw new Error(`${shortId} is not writable`);
+      }
+      log(`${tag} ${shortId} (${bytes.length}B): ${toHex(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength))}`);
+    }
+
+    function handleAutoReply(srcShort, rxHex) {
+      if (!autoEnabledEl.checked) return;
+
+      const wantedSrc = srcSelEl.value;
+      if (wantedSrc !== 'any' && !srcShort.startsWith(wantedSrc)) return;
+
+      const trigNorm = normalizeHex(trigHexEl.value);
+      if (!trigNorm) return;
+      if (rxHex.replace(/\s+/g, '').toUpperCase() !== trigNorm) return;
+
+      const replyBytes = parseHex(replyHexEl.value);
+      if (!replyBytes) {
+        log('AUTO-SKIP: Invalid reply hex.');
         return;
       }
+      const targetCh = findByShort(replySelEl.value);
+      if (!targetCh) {
+        log(`AUTO-SKIP: Target ${replySelEl.value.slice(0, 8)} not writable.`);
+        return;
+      }
+
+      const maxReplies = getMaxReplies();
+      if (maxReplies > 0 && autoCount >= maxReplies) {
+        log(`AUTO-STOP: Limit reached (${autoCount}/${maxReplies}). Tap Reset to resume.`);
+        return;
+      }
+
+      const now = Date.now();
+      const cooldown = Math.max(0, parseInt(cooldownEl.value, 10) || 0);
+      if (cooldown > 0 && (now - lastAutoMs) < cooldown) {
+        log(`AUTO-SKIP: Cooldown (${cooldown} ms).`);
+        return;
+      }
+
+      const delay = Math.max(0, parseInt(delayEl.value, 10) || 0);
+      lastAutoMs = now;
+      autoCount += 1;
+      const hitNum = autoCount;
+      updateAutoStatus();
+
+      enqueueGatt(async () => {
+        if (delay > 0) await sleep(delay);
+        await writeBytes(targetCh, replyBytes, `AUTO-TX #${hitNum}`);
+      }, `AUTO-TX #${hitNum}`);
+    }
+
+    document.getElementById('connect').onclick = async () => {
+      if (!navigator.bluetooth) {
+        return log('ERROR: Web Bluetooth unavailable. Use Chrome/Edge/Samsung Internet over HTTPS.');
+      }
+      if (gattServer && gattServer.connected) {
+        gattServer.disconnect();
+      }
+      const connId = ++activeConnId;
+      autoCount = 0;
+      lastAutoMs = 0;
+      updateAutoStatus();
+
       try {
         const device = await navigator.bluetooth.requestDevice({
           acceptAllDevices: true,
-          optionalServices: [SERVICE_UUID]
+          optionalServices: [SERVICE_UUID, 'battery_service']
         });
         log(`Selected: ${device.name || 'Unnamed'}`);
-        device.addEventListener('gattserverdisconnected', () => log('Disconnected.'));
+        device.addEventListener('gattserverdisconnected', () => {
+          if (connId !== activeConnId) return;
+          log('Disconnected.');
+          setEnabled(false);
+          gattServer = null;
+        });
 
-        const server = await device.gatt.connect();
-        const service = await server.getPrimaryService(SERVICE_UUID);
+        gattServer = await device.gatt.connect();
+        const service = await gattServer.getPrimaryService(SERVICE_UUID);
         const chars = await service.getCharacteristics();
+
+        const prevSrc = srcSelEl.value;
+        const prevReply = replySelEl.value;
         selEl.innerHTML = '';
+        replySelEl.innerHTML = '';
+        srcSelEl.innerHTML = '<option value="any">Any (f01–f05)</option>';
         writable.clear();
         log(`Found ${chars.length} characteristic(s) in ${SERVICE_UUID}`);
 
         for (const ch of chars) {
           const shortId = ch.uuid.slice(0, 8);
-          const props = Object.keys(ch.properties).filter(k => ch.properties[k]).join(', ');
-          log(`- ${ch.uuid} [${props}]`);
+          const props = PROP_KEYS.filter(k => Boolean(ch.properties[k])).join(', ');
+          log(`- ${ch.uuid} [${props || 'none'}]`);
 
           if (ch.properties.writeWithoutResponse || ch.properties.write) {
             writable.set(ch.uuid, ch);
-            const opt = document.createElement('option');
-            opt.value = ch.uuid;
-            opt.textContent = shortId;
-            selEl.appendChild(opt);
+            const o1 = document.createElement('option');
+            o1.value = ch.uuid;
+            o1.textContent = shortId;
+            selEl.appendChild(o1);
+
+            const o2 = document.createElement('option');
+            o2.value = ch.uuid;
+            o2.textContent = shortId;
+            replySelEl.appendChild(o2);
           }
           if (ch.properties.notify || ch.properties.indicate) {
+            const os = document.createElement('option');
+            os.value = shortId;
+            os.textContent = shortId;
+            srcSelEl.appendChild(os);
+
             ch.addEventListener('characteristicvaluechanged', (e) => {
-              log(`RX ${shortId}: ${toHex(e.target.value)}`);
+              if (connId !== activeConnId) return;
+              const dv = e.target.value;
+              const hex = toHex(dv);
+              log(`RX ${shortId} (${dv.byteLength}B): ${hex}  |  ${toAscii(dv)}`);
+              handleAutoReply(shortId, hex);
             });
             try {
               await ch.startNotifications();
@@ -94,28 +337,64 @@
             }
           }
         }
+
+        const f01Src = [...srcSelEl.options].find(o => o.value === prevSrc || o.value === '16186f01');
+        if (f01Src) srcSelEl.value = f01Src.value;
+
+        const matchReply = [...replySelEl.options].find(o =>
+          o.value === prevReply || o.value.startsWith(prevReply)
+        );
+        const f02Reply = matchReply || [...replySelEl.options].find(o => o.value.startsWith('16186f02'));
+        if (f02Reply) {
+          replySelEl.value = f02Reply.value;
+          selEl.value = f02Reply.value;
+        }
+
+        setEnabled(writable.size > 0);
+        log('Connected. Trigger Find My Phone or Heart Rate on the watch to test Auto-Reply.');
       } catch (err) {
         log(`ERROR: ${err.message}`);
       }
     };
 
-    document.getElementById('send').onclick = async () => {
-      const ch = writable.get(selEl.value);
-      if (!ch) return log('Not connected or no writable characteristic selected.');
-      const clean = document.getElementById('hexIn').value.replace(/[^0-9a-fA-F]/g, '');
-      if (!clean || clean.length % 2 !== 0) return log('Enter an even number of hex digits.');
-      const bytes = new Uint8Array(clean.match(/.{2}/g).map(h => parseInt(h, 16)));
-      try {
-        if (ch.properties.writeWithoutResponse) {
-          await ch.writeValueWithoutResponse(bytes);
-        } else {
-          await ch.writeValueWithResponse(bytes);
-        }
-        log(`TX ${ch.uuid.slice(0, 8)}: ${toHex(new DataView(bytes.buffer))}`);
-      } catch (err) {
-        log(`TX ERROR: ${err.message}`);
+    document.getElementById('battery').onclick = () => enqueueGatt(async () => {
+      const bs = await gattServer.getPrimaryService('battery_service');
+      const bc = await bs.getCharacteristic('battery_level');
+      const val = await bc.readValue();
+      log(`BATTERY: ${val.getUint8(0)}%`);
+    }, 'BATTERY');
+
+    document.getElementById('pReadyF2').onclick = () => enqueueGatt(async () => {
+      const ch = findByShort('16186f02');
+      if (!ch) throw new Error('16186f02 not found');
+      await writeBytes(ch, READY_FRAME);
+    }, 'PROBE');
+    document.getElementById('pAckF1').onclick = () => enqueueGatt(async () => {
+      const ch = findByShort('16186f01');
+      if (!ch) throw new Error('16186f01 not found');
+      await writeBytes(ch, ACK_FRAME);
+    }, 'PROBE');
+    document.getElementById('pReadyF1').onclick = () => enqueueGatt(async () => {
+      const ch = findByShort('16186f01');
+      if (!ch) throw new Error('16186f01 not found');
+      await writeBytes(ch, READY_FRAME);
+    }, 'PROBE');
+    document.getElementById('pAll').onclick = () => enqueueGatt(async () => {
+      for (const ch of writable.values()) {
+        await writeBytes(ch, READY_FRAME);
+        await sleep(600);
       }
-    };
+    }, 'PROBE');
+
+    document.getElementById('send').onclick = () => enqueueGatt(async () => {
+      const ch = writable.get(selEl.value);
+      if (!ch) throw new Error('No writable characteristic selected');
+      const bytes = parseHex(document.getElementById('hexIn').value);
+      if (!bytes) throw new Error('Enter an even number of hex digits');
+      await writeBytes(ch, bytes);
+    }, 'TX');
+
+    updateAutoStatus();
   </script>
 </body>
 </html>
