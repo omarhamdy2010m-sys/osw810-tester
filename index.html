@@ -1,0 +1,121 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width,initial-scale=1" />
+  <title>OSW-810 BLE Tester</title>
+  <style>
+    body { font-family: system-ui, sans-serif; background: #111; color: #eee; margin: 0; padding: 16px; }
+    button, select, input { font-size: 16px; padding: 10px 12px; border-radius: 8px; border: 1px solid #444; background: #222; color: #fff; }
+    button { background: #2563eb; border: none; font-weight: 600; cursor: pointer; }
+    button.sec { background: #333; }
+    .row { display: flex; gap: 8px; flex-wrap: wrap; margin-bottom: 12px; }
+    input { flex: 1; min-width: 160px; font-family: monospace; }
+    pre { background: #000; border: 1px solid #333; border-radius: 8px; padding: 12px; height: 55vh; overflow: auto; font-size: 13px; white-space: pre-wrap; word-break: break-all; }
+  </style>
+</head>
+<body>
+  <h2 style="margin-top:0">Oraimo ES 2 (16186f00) Tester</h2>
+  <div class="row">
+    <button id="connect">Connect Watch</button>
+    <button id="copy" class="sec">Copy Log</button>
+    <button id="clear" class="sec">Clear</button>
+  </div>
+  <div class="row">
+    <select id="charSel"></select>
+    <input id="hexIn" placeholder="Hex e.g. 00 00 01 01 00 00" />
+    <button id="send" class="sec">Send</button>
+  </div>
+  <pre id="log">Ready. Force-stop oraimo Health and disconnect nRF Connect first.\n</pre>
+
+  <script>
+    const SERVICE_UUID = '16186f00-0000-1000-8000-00807f9b34fb';
+    const logEl = document.getElementById('log');
+    const selEl = document.getElementById('charSel');
+    const writable = new Map();
+
+    const log = (msg) => {
+      const t = new Date().toTimeString().slice(0, 8);
+      logEl.textContent += `[${t}] ${msg}\n`;
+      logEl.scrollTop = logEl.scrollHeight;
+    };
+    const toHex = (dv) =>
+      [...new Uint8Array(dv.buffer, dv.byteOffset, dv.byteLength)]
+        .map(b => b.toString(16).padStart(2, '0').toUpperCase())
+        .join(' ');
+
+    document.getElementById('clear').onclick = () => logEl.textContent = '';
+    document.getElementById('copy').onclick = async () => {
+      await navigator.clipboard.writeText(logEl.textContent);
+      log('Copied log to clipboard.');
+    };
+
+    document.getElementById('connect').onclick = async () => {
+      if (!navigator.bluetooth) {
+        log('ERROR: Web Bluetooth unavailable. Open over HTTPS in Chrome/Edge/Samsung Internet.');
+        return;
+      }
+      try {
+        const device = await navigator.bluetooth.requestDevice({
+          acceptAllDevices: true,
+          optionalServices: [SERVICE_UUID]
+        });
+        log(`Selected: ${device.name || 'Unnamed'}`);
+        device.addEventListener('gattserverdisconnected', () => log('Disconnected.'));
+
+        const server = await device.gatt.connect();
+        const service = await server.getPrimaryService(SERVICE_UUID);
+        const chars = await service.getCharacteristics();
+        selEl.innerHTML = '';
+        writable.clear();
+        log(`Found ${chars.length} characteristic(s) in ${SERVICE_UUID}`);
+
+        for (const ch of chars) {
+          const shortId = ch.uuid.slice(0, 8);
+          const props = Object.keys(ch.properties).filter(k => ch.properties[k]).join(', ');
+          log(`- ${ch.uuid} [${props}]`);
+
+          if (ch.properties.writeWithoutResponse || ch.properties.write) {
+            writable.set(ch.uuid, ch);
+            const opt = document.createElement('option');
+            opt.value = ch.uuid;
+            opt.textContent = shortId;
+            selEl.appendChild(opt);
+          }
+          if (ch.properties.notify || ch.properties.indicate) {
+            ch.addEventListener('characteristicvaluechanged', (e) => {
+              log(`RX ${shortId}: ${toHex(e.target.value)}`);
+            });
+            try {
+              await ch.startNotifications();
+              log(`  Subscribed to ${shortId}`);
+            } catch (err) {
+              log(`  Notify failed on ${shortId}: ${err.message}`);
+            }
+          }
+        }
+      } catch (err) {
+        log(`ERROR: ${err.message}`);
+      }
+    };
+
+    document.getElementById('send').onclick = async () => {
+      const ch = writable.get(selEl.value);
+      if (!ch) return log('Not connected or no writable characteristic selected.');
+      const clean = document.getElementById('hexIn').value.replace(/[^0-9a-fA-F]/g, '');
+      if (!clean || clean.length % 2 !== 0) return log('Enter an even number of hex digits.');
+      const bytes = new Uint8Array(clean.match(/.{2}/g).map(h => parseInt(h, 16)));
+      try {
+        if (ch.properties.writeWithoutResponse) {
+          await ch.writeValueWithoutResponse(bytes);
+        } else {
+          await ch.writeValueWithResponse(bytes);
+        }
+        log(`TX ${ch.uuid.slice(0, 8)}: ${toHex(new DataView(bytes.buffer))}`);
+      } catch (err) {
+        log(`TX ERROR: ${err.message}`);
+      }
+    };
+  </script>
+</body>
+</html>
